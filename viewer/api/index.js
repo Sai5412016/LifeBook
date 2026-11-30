@@ -403,6 +403,16 @@ async function manifestRoute(res, token, req) {
   res.end(JSON.stringify(manifestFor(token)));
 }
 
+// The album function answers 'error' when one of its reads failed (since
+// 2026-11-30) — temporary, not "this link is invalid". Before, such a
+// failure looked like an empty album ("0 Fotos", 29.11.2026); telling the
+// guest the link is dead would be just as wrong.
+function tryLater(res, name) {
+  sendPage(res, 503, name || 'Gerade nicht erreichbar',
+    '<h1>Gerade nicht erreichbar</h1><p class="sub">Das Album konnte gerade nicht geladen werden. '
+    + 'Bitte später erneut versuchen.</p>');
+}
+
 function unavailable(res) {
   sendPage(res, 404, 'Nicht verfügbar',
     '<h1>Nicht verfügbar</h1><p class="sub">Dieser Link ist nicht (mehr) gültig. '
@@ -1446,6 +1456,7 @@ module.exports = async function handler(req, res) {
       if (form.get('deceased')) suggestion.deceased = true;
       const sent = await callApi(token, { deviceSecret: secret, suggestion }, req);
       if (sent.status === 'ok') return render(res, sent, null, token);
+      if (sent.status === 'error') return tryLater(res, sent.name);
       return unavailable(res);
     }
 
@@ -1458,6 +1469,7 @@ module.exports = async function handler(req, res) {
         + '; Path=/a/' + token + '; HttpOnly; Secure; SameSite=Lax; Max-Age=' + COOKIE_MAX_AGE);
       return render(res, data, null, token);
     }
+    if (data.status === 'error') return tryLater(res, data.name);
     if (data.status === 'invalid_code') {
       return codeForm(res, data.name, 'Der Code stimmt nicht.', 401, data.kind, token);
     }
@@ -1480,5 +1492,6 @@ module.exports = async function handler(req, res) {
 
   if (data.status === 'ok') return render(res, data, url.searchParams.get('p'), token);
   if (data.status === 'code_required') return codeForm(res, data.name, null, 200, data.kind, token);
+  if (data.status === 'error') return tryLater(res, data.name);
   return unavailable(res);
 };

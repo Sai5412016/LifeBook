@@ -22,6 +22,8 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
+import { AlbumQueryError, errorCode, fetchAllPages, fetchInChunks, sortByOccurredAt } from './paging.ts';
+
 const SIGNED_URL_TTL_SECONDS = 60 * 60;
 /** Background music for the album page, in the private `assets` bucket. */
 const MUSIC_KEY = 'marina.mp3';
@@ -94,33 +96,43 @@ async function loadShare(token: string): Promise<ShareRow | null> {
   return share;
 }
 
+/**
+ * Fix 2026-11-30 ("Für Familie" showed 0 of 383 photos since 29.11.2026):
+ * the photo ids used to go into ONE `.in()` request — too long a URL at 383
+ * ids, and the ignored error turned into an empty album. Now ids and keys go
+ * in packets of 100, lists are paged, every error throws AlbumQueryError
+ * (see ./paging.ts), and the result is sorted by occurred_at once merged —
+ * the same order and the same fields as before.
+ */
 async function buildPhotoList(share: ShareRow) {
-  const { data: links } = await admin
-    .from('share_photos').select('photo_id').eq('share_id', share.id);
-  const photoIds = (links ?? []).map((row) => row.photo_id as string);
+  const links = await fetchAllPages<{ photo_id: string }>('share_photos', (from, to) =>
+    admin.from('share_photos').select('photo_id')
+      .eq('share_id', share.id).order('photo_id', { ascending: true }).range(from, to));
+  const photoIds = links.map((row) => row.photo_id);
   if (photoIds.length === 0) return [];
 
-  const { data: photos } = await admin
-    .from('photos')
-    .select('id, occurred_at, medium_key, note')
-    .in('id', photoIds)
-    .is('deleted_at', null)
-    .not('medium_key', 'is', null)
-    .order('occurred_at', { ascending: true });
-  const rows = photos ?? [];
+  const photos = await fetchInChunks<string, { id: string; occurred_at: string; medium_key: string | null; note: string | null }>(
+    'photos',
+    photoIds,
+    (packet) => admin
+      .from('photos')
+      .select('id, occurred_at, medium_key, note')
+      .in('id', packet)
+      .is('deleted_at', null)
+      .not('medium_key', 'is', null),
+  );
+  const rows = sortByOccurredAt(photos);
   if (rows.length === 0) return [];
 
-  const { data: children } = await admin
+  const { data: children, error: childError } = await admin
     .from('children').select('birth_at')
     .eq('household_id', share.household_id).is('deleted_at', null).limit(1);
+  if (childError) throw new AlbumQueryError('children', errorCode(childError));
   const birthAt = children?.[0]?.birth_at ?? null;
 
-  const { data: signed } = await admin.storage
-    .from('photos')
-    .createSignedUrls(rows.map((row) => row.medium_key as string), SIGNED_URL_TTL_SECONDS);
-
+  const signed = await signMediumKeys('photos-signing', rows.map((row) => row.medium_key as string));
   const urlByKey = new Map<string, string>();
-  for (const entry of signed ?? []) {
+  for (const entry of signed) {
     if (entry.path && entry.signedUrl) urlByKey.set(entry.path, entry.signedUrl);
   }
 
@@ -134,6 +146,20 @@ async function buildPhotoList(share: ShareRow) {
       ageDays = days >= 0 ? days + 1 : null;
     }
     return [{ url, occurredAt, ageDays, note: (row.note as string | null) ?? null }];
+  });
+}
+
+type SignedEntry = { path: string | null; signedUrl: string; error: string | null };
+
+/**
+ * createSignedUrls in packets of 100. A single key that cannot be signed
+ * (object missing) comes back as an entry without URL and is skipped, as
+ * before; a failed CALL throws.
+ */
+function signMediumKeys(step: string, keys: readonly string[]): Promise<SignedEntry[]> {
+  return fetchInChunks<string, SignedEntry>(step, keys, async (packet) => {
+    const { data, error } = await admin.storage.from('photos').createSignedUrls(packet, SIGNED_URL_TTL_SECONDS);
+    return { data: (data ?? []) as SignedEntry[], error: error ? { message: error.message } : null };
   });
 }
 
@@ -157,28 +183,43 @@ async function countAddedSince(shareId: string, since: string | null): Promise<n
  * share's own switch `show_living_details` lifts this deliberately.
  */
 async function buildTree(share: ShareRow) {
-  const { data: rows } = await admin
-    .from('relatives')
-    .select('id, child_id, given_name, family_name, birth_name, gender, born_on, died_on, deceased, photo_key, sort_index')
-    .eq('household_id', share.household_id)
-    .is('deleted_at', null)
-    .order('sort_index', { ascending: true });
-  const people = rows ?? [];
+  // Paged and error-checked since 2026-11-30 (see ./paging.ts). Same rows,
+  // same order (sort_index, then id as a stable tie-break for the paging).
+  // deno-lint-ignore no-explicit-any
+  const people = await fetchAllPages<Record<string, any>>('relatives', (from, to) =>
+    admin
+      .from('relatives')
+      .select('id, child_id, given_name, family_name, birth_name, gender, born_on, died_on, deceased, photo_key, sort_index')
+      .eq('household_id', share.household_id)
+      .is('deleted_at', null)
+      .order('sort_index', { ascending: true })
+      .order('id', { ascending: true })
+      .range(from, to));
   if (people.length === 0) return null;
 
-  const { data: unionRows } = await admin
-    .from('relative_unions')
-    .select('a_id, b_id')
-    .eq('household_id', share.household_id)
-    .is('deleted_at', null);
+  const unionRows = await fetchAllPages<{ a_id: string; b_id: string }>('relative_unions', (from, to) =>
+    admin
+      .from('relative_unions')
+      .select('a_id, b_id')
+      .eq('household_id', share.household_id)
+      .is('deleted_at', null)
+      .order('a_id', { ascending: true })
+      .order('b_id', { ascending: true })
+      .range(from, to));
 
-  const { data: linkRows } = await admin
-    .from('relatives')
-    .select('id, mother_id, father_id')
-    .eq('household_id', share.household_id)
-    .is('deleted_at', null);
+  const linkRows = await fetchAllPages<{ id: string; mother_id: string | null; father_id: string | null }>(
+    'relatives-links',
+    (from, to) =>
+      admin
+        .from('relatives')
+        .select('id, mother_id, father_id')
+        .eq('household_id', share.household_id)
+        .is('deleted_at', null)
+        .order('id', { ascending: true })
+        .range(from, to),
+  );
   const parents = new Map<string, { mother: string | null; father: string | null }>();
-  for (const row of linkRows ?? []) {
+  for (const row of linkRows) {
     parents.set(row.id as string, {
       mother: (row.mother_id as string | null) ?? null,
       father: (row.father_id as string | null) ?? null,
@@ -192,9 +233,7 @@ async function buildTree(share: ShareRow) {
 
   const urlByKey = new Map<string, string>();
   if (wanted.length > 0) {
-    const { data: signed } = await admin.storage
-      .from('photos').createSignedUrls(wanted, SIGNED_URL_TTL_SECONDS);
-    for (const entry of signed ?? []) {
+    for (const entry of await signMediumKeys('relatives-signing', wanted)) {
       if (entry.path && entry.signedUrl) urlByKey.set(entry.path, entry.signedUrl);
     }
   }
@@ -221,7 +260,7 @@ async function buildTree(share: ShareRow) {
 
   return {
     nodes,
-    unions: (unionRows ?? []).map((u) => ({ a: u.a_id as string, b: u.b_id as string })),
+    unions: unionRows.map((u) => ({ a: u.a_id, b: u.b_id })),
     showLivingDetails: showAll,
   };
 }
@@ -268,8 +307,20 @@ async function okResponse(
   suggestionSaved = false,
 ) {
   const isTree = share.kind === 'tree';
-  const photos = isTree ? [] : await buildPhotoList(share);
-  const tree = isTree ? await buildTree(share) : null;
+  // A failed read is NOT an empty album (Fehler 29.11.2026): the guest gets
+  // 'error' ("Bitte später erneut versuchen" in the viewer), the log gets
+  // the step and the database/storage code — never a token, code or URL.
+  let photos: Awaited<ReturnType<typeof buildPhotoList>> = [];
+  let tree: Awaited<ReturnType<typeof buildTree>> = null;
+  try {
+    photos = isTree ? [] : await buildPhotoList(share);
+    tree = isTree ? await buildTree(share) : null;
+  } catch (error) {
+    const step = error instanceof AlbumQueryError ? error.step : 'unknown';
+    const code = error instanceof AlbumQueryError ? error.code : errorCode(error as { message?: string });
+    console.error('[album] Abfrage fehlgeschlagen', { step, code, kind: share.kind });
+    return json({ status: 'error', name: share.name, kind: share.kind }, 503);
+  }
   const treeNews = isTree ? await treeNewsSince(share, previousSeenAt) : null;
   // Shown only when it was published after this visitor was last here.
   const announcement = share.announcement && share.announcement_at
