@@ -474,7 +474,24 @@ async function installHintChecks() {
   });
 }
 
-manifestRouteChecks().then(trailingSlashCheck).then(installHintChecks).then(() => {
+// 2026-11-30: a failed read in the album function answers status 'error'.
+// That must become "Bitte später erneut versuchen" (503) — not "Nicht
+// verfügbar" (the link is fine) and never an empty album.
+async function albumErrorCheck() {
+  try {
+    const r = fakeRes();
+    await internals.handler(fakeReq('/a/tok-error', { status: 'error', name: 'Für Familie', kind: 'photos' }), r);
+    if (r.statusCode !== 503) throw new Error('Status ' + r.statusCode + ' statt 503');
+    if (!/Bitte später erneut versuchen/.test(r.out)) throw new Error('Hinweis fehlt');
+    if (/Nicht verfügbar|0 Fotos/.test(r.out)) throw new Error('falsche Seite');
+    console.log('  ok   Albumfunktion meldet Fehler -> "Bitte später erneut versuchen"  (503)');
+  } catch (error) {
+    failed++;
+    console.log('  FEHL Albumfunktion meldet Fehler  ' + error.message);
+  }
+}
+
+manifestRouteChecks().then(trailingSlashCheck).then(albumErrorCheck).then(installHintChecks).then(() => {
   console.log(failed ? '\n' + failed + ' Rauchprobe(n) fehlgeschlagen' : '\nAlle Rauchproben bestanden');
   process.exit(failed ? 1 : 0);
 });

@@ -483,6 +483,14 @@ beim Viewer. Am 26.11.2026 wurde der laufende Stand unverändert eingecheckt.
 → **Ab jetzt ist das Repo die Quelle der Wahrheit.** Eine Function wird nur
 aus dem Repo deployt, nie direkt im Dashboard bearbeitet.
 
+→ **Stand 30.11.2026: album v16** = Repo-Stand (index.ts + paging.ts), nach
+Download zeichengleich geprüft. Grund: Eine Freigabe mit 383 Fotos zeigte „0
+Fotos", weil alle IDs in EINER `.in()`-Anfrage standen (URL zu lang) und der
+Fehler verschluckt wurde. Seither: IDs in Paketen zu 100, Listen mit
+`.range()`, jeder Fehler → `status: 'error'` statt leerem Album
+(`supabase/functions/album/paging.ts`). **Nie wieder eine unbegrenzte
+ID-Liste in eine einzige `.in()`-Anfrage.**
+
 → **Vor JEDEM Deploy einer Edge Function:** den laufenden Stand holen
 (Supabase-MCP `get_edge_function` oder `supabase functions download <name>`)
 und gegen die Repo-Datei vergleichen (`git diff --no-index <geholt> <repo>`).
