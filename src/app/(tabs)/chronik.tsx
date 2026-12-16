@@ -54,6 +54,7 @@ import {
 import type { ShareVariant } from '@/features/photos/original-store';
 import { SHARE_CHOICE, formatShareFailureSummary, formatShareProgressLabel } from '@/features/photos/sharing';
 import { runUploadQueue } from '@/features/photos/storage';
+import { UpdatePendingNotice } from '@/components/app-update/update-pending-notice';
 import { formatUploadRunMessage } from '@/features/photos/upload-retry';
 import type { PhotoRow } from '@/features/photos/types';
 import { BigButton, Button, useUiColors, withAlpha } from '@/ui';
@@ -382,6 +383,9 @@ export default function ChronikScreen() {
 
         {!selectionMode ? (
           <ThemedView style={styles.actions}>
+            {/* 2026-12-16: a downloaded Funkupdate waits for a restart —
+                discreet here, prominent in Einstellungen. */}
+            <UpdatePendingNotice variant="compact" />
             <Button
               label="Fotos hinzufügen"
               onPress={handleImport}

@@ -96,6 +96,7 @@ import {
 } from '@/features/photos/upload-retry';
 import { useUploadRetryStore } from '@/features/photos/upload-retry-store';
 import { useTrashCleanupDiagnostics } from '@/features/photos/trashDiagnostics';
+import { UpdatePendingNotice } from '@/components/app-update/update-pending-notice';
 import type { R2SelfTestResult } from '@/features/photos/r2-self-test';
 import { ORIGINALS_TO_R2 } from '@/core/storage/originals-config';
 
@@ -677,7 +678,9 @@ function AccountRow() {
 }
 
 /**
- * "Version 1.0.0 · Update a1b2c3d · 23.09.2026 14:12" — unaufdringliche
+ * "Version 1.0.0 · Update a1b2c3d · 23.09.2026 14:12 · Kanal preview ·
+ * Runtime 3744d79b" (+ "(eingebaut)" / "(Notstart nach Fehler)", seit
+ * 16.12.2026) — unaufdringliche
  * Zeile ganz unten (task 2026-09-24): lässt den Nutzer selbst sehen, ob ein
  * Funkupdate angekommen ist, ohne nach einem neuen Feature suchen zu
  * müssen. `Updates.updateId`/`createdAt` sind pro App-Start feste Werte
@@ -701,6 +704,8 @@ export default function EinstellungenScreen() {
       <SafeAreaView style={styles.safeArea}>
         <ScrollView contentContainerStyle={styles.content}>
           <ThemedText type="title">Einstellungen</ThemedText>
+
+          <UpdatePendingNotice variant="card" />
 
           {child ? (
             <ThemedView type="backgroundElement" style={styles.card}>
