@@ -21,6 +21,7 @@ import { useHasHousehold } from '@/features/household/repository';
 import { GabeUndoSnackbar } from '@/features/medication/components/gabe-undo-snackbar';
 import { MedicationPlanRemindersEffect } from '@/features/medication-plan/components/plan-reminders-effect';
 import { UploadQueueEffect } from '@/features/photos/components/upload-queue-effect';
+import { UpdateCheckEffect } from '@/components/app-update/update-check-effect';
 import { runStartupTrashCleanup } from '@/features/photos/storage';
 
 // As early as this module can manage it — before anything else in the app
@@ -117,6 +118,7 @@ function DbAndAuthGate({ children }: { children: ReactNode }) {
       <MedicationPlanRemindersEffect />
       <TrashCleanupEffect db={db} />
       <UploadQueueEffect />
+      <UpdateCheckEffect />
       {children}
       <GabeUndoSnackbar />
     </PowerSyncContext.Provider>
